@@ -7,7 +7,7 @@ Data: NSIDC Sea Ice Index (monthly means, Jan 1979 to Nov 2026)
 - R/02b_eacf.R: EACF suggests ARMA(1,1)
 - R/03_estimation.R: best model SARIMA(1,0,1)(0,1,1)12 with drift
   (challenger: (2,0,0)(0,1,1)12)
-
+- R/04_validation.R: residuals uncorrelated (Ljung-Box p > 0.05); variance not constant, heavy tails; final model SARIMA(1,0,1)(0,1,1)12
 ## To do
 Validation, walk-forward forecasting, spectral analysis, presentation
 
