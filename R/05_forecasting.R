@@ -5,7 +5,16 @@ origins <- readRDS("data/origins.rds")
 w <- 360; h <- 12
 
 fit <- function(x, o) Arima(x, order = o, seasonal = c(0, 1, 1),
-                            include.drift = TRUE, method = "ML")
+                            include.drift = TRUE, lambda = 2, method = "ML")
+
+# residual checks for the new model
+m <- fit(readRDS("data/train.rds"), c(1, 0, 1))
+r <- window(residuals(m), start = c(1980, 1))
+print(tseries::jarque.bera.test(r))
+png("figures/08_residuals.png", 1600, 1100, res = 180)
+tsdisplay(r, lag.max = 48, main = "(1,0,1)(0,1,1), lambda = 2"); dev.off()
+png("figures/08_qq.png", 1200, 1000, res = 180)
+qqnorm(r); qqline(r); dev.off()
 err <- function(a, f) {
   e <- as.numeric(a) - as.numeric(f)
   c(RMSE = sqrt(mean(e^2)), MAE = mean(abs(e)),
