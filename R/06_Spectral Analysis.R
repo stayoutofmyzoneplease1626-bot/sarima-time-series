@@ -1,6 +1,3 @@
-# ============================================================================
-# SPECTRAL ANALYSIS OF NORTHERN HEMISPHERE SEA-ICE EXTENT
-# Based on Chapter 10, "Analyse spectrale", of the supplied course notes.
 # Main methods: Fourier frequencies, periodogram, Daniell-smoothed spectrum,
 # approximate confidence interval, and AR-based spectral estimate.
 # ============================================================================
@@ -73,6 +70,227 @@ if (n != 577) warning(paste("Expected 577 months after trimming; found", n,
 trend_fit <- lm(x ~ time_index)
 trend <- as.numeric(fitted(trend_fit))
 x_detrended <- as.numeric(residuals(trend_fit))
+
+# ============================================================================
+# 9. EVOLUTION OF THE ANNUAL SEASONAL CYCLE OVER TIME
+# ============================================================================
+
+# Divide the monthly series into three historical periods.
+# The last period ends in November 2026 because this is the latest
+# available month in our dataset.
+
+periods <- data.frame(
+  Period = c("1979-1994", "1995-2010", "2011-2026"),
+  Start = as.Date(c("1979-01-01", "1995-01-01", "2011-01-01")),
+  End = as.Date(c("1994-12-01", "2010-12-01", "2026-11-01"))
+)
+
+# Store results
+seasonal_results <- list()
+seasonal_curves <- list()
+
+# Analyse each period separately
+for (i in seq_len(nrow(periods))) {
+  
+  # Select observations belonging to the current period
+  d <- monthly[
+    monthly$MonthStart >= periods$Start[i] &
+      monthly$MonthStart <= periods$End[i], 
+  ]
+  
+  d <- d[order(d$MonthStart), ]
+  
+  # Local time index for the trend
+  d$t <- seq_len(nrow(d))
+  
+  # Calendar month: January = 1, ..., December = 12
+  d$MonthNumber <- as.integer(format(d$MonthStart, "%m"))
+  
+  # Annual Fourier terms
+  d$cos12 <- cos(2 * pi * (d$MonthNumber - 1) / 12)
+  d$sin12 <- sin(2 * pi * (d$MonthNumber - 1) / 12)
+  
+  # Fit a linear trend + annual seasonal cycle
+  fit <- lm(Extent ~ t + cos12 + sin12, data = d)
+  
+  # Extract Fourier coefficients
+  beta_cos <- coef(fit)["cos12"]
+  beta_sin <- coef(fit)["sin12"]
+  
+  # Annual-cycle amplitude
+  amplitude <- sqrt(beta_cos^2 + beta_sin^2)
+  
+  # Peak-to-trough seasonal variation
+  peak_to_trough <- 2 * amplitude
+  
+  # Seasonal curve for the 12 calendar months
+  months <- 1:12
+  
+  seasonal_component <-
+    beta_cos * cos(2 * pi * (months - 1) / 12) +
+    beta_sin * sin(2 * pi * (months - 1) / 12)
+  
+  # Save results
+  seasonal_results[[i]] <- data.frame(
+    Period = periods$Period[i],
+    Observations = nrow(d),
+    Amplitude = as.numeric(amplitude),
+    Peak_to_trough = as.numeric(peak_to_trough),
+    RMSE = sqrt(mean(residuals(fit)^2)),
+    R_squared = summary(fit)$r.squared
+  )
+  
+  seasonal_curves[[i]] <- data.frame(
+    Month = months,
+    Seasonal_component = as.numeric(seasonal_component),
+    Period = periods$Period[i]
+  )
+}
+
+# Combine results into tables
+seasonal_comparison <- do.call(rbind, seasonal_results)
+seasonal_curves_df <- do.call(rbind, seasonal_curves)
+
+# Display results in R
+cat("\nANNUAL SEASONAL CYCLE COMPARISON\n")
+print(seasonal_comparison, row.names = FALSE)
+
+# Save results
+write.csv(
+  seasonal_comparison,
+  file.path(out_dir, "annual_cycle_amplitude_comparison.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  seasonal_curves_df,
+  file.path(out_dir, "annual_seasonal_curves_by_period.csv"),
+  row.names = FALSE
+)
+library(dplyr)
+library(ggplot2)
+
+# Define the three periods
+monthly_seasonal <- monthly %>%
+  mutate(
+    Year = as.integer(format(MonthStart, "%Y")),
+    Period = case_when(
+      Year >= 1979 & Year <= 1994 ~ "1979-1994",
+      Year >= 1995 & Year <= 2010 ~ "1995-2010",
+      Year >= 2011 & Year <= 2026 ~ "2011-2026"
+    )
+  ) %>%
+  filter(!is.na(Period))
+
+# Calculate annual maximum and minimum
+annual_extremes <- monthly_seasonal %>%
+  group_by(Period, Year) %>%
+  summarise(
+    Winter_Max = max(Extent, na.rm = TRUE),
+    Summer_Min = min(Extent, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Compare average maximum and minimum by period
+extremes_comparison <- annual_extremes %>%
+  group_by(Period) %>%
+  summarise(
+    Average_Winter_Max = mean(Winter_Max),
+    Average_Summer_Min = mean(Summer_Min),
+    Average_Difference = Average_Winter_Max - Average_Summer_Min,
+    .groups = "drop"
+  )
+
+print(extremes_comparison)
+# ============================================================================
+# 10. PLOT: COMPARISON OF THE ANNUAL SEASONAL CYCLE
+# ============================================================================
+
+# Plot the estimated seasonal curves
+plot(
+  1:12, seasonal_curves[[1]]$Seasonal_component,
+  type = "l",
+  lwd = 2,
+  col = "blue",
+  xaxt = "n",
+  xlab = "Calendar month",
+  ylab = "Seasonal component (million km^2)",
+  main = "Evolution of the Annual Seasonal Cycle"
+)
+
+axis(1, at = 1:12, labels = month.abb)
+
+lines(
+  1:12, seasonal_curves[[2]]$Seasonal_component,
+  col = "red", lwd = 2
+)
+
+lines(
+  1:12, seasonal_curves[[3]]$Seasonal_component,
+  col = "darkgreen", lwd = 2
+)
+
+legend(
+  "topright",
+  legend = periods$Period,
+  col = c("blue", "red", "darkgreen"),
+  lwd = 2,
+  bty = "n"
+)
+
+# Plot annual-cycle amplitude across periods
+barplot(
+  seasonal_comparison$Amplitude,
+  names.arg = seasonal_comparison$Period,
+  col = "steelblue",
+  xlab = "Historical period",
+  ylab = "Annual-cycle amplitude (million km^2)",
+  main = "Comparison of Annual Seasonal Amplitude"
+)
+
+# Save figures
+png(
+  file.path(out_dir, "05_annual_seasonal_cycle_evolution.png"),
+  width = 1400, height = 750, res = 150
+)
+
+plot(
+  1:12, seasonal_curves[[1]]$Seasonal_component,
+  type = "l", lwd = 2, col = "blue",
+  xaxt = "n",
+  xlab = "Calendar month",
+  ylab = "Seasonal component (million km^2)",
+  main = "Evolution of the Annual Seasonal Cycle"
+)
+axis(1, at = 1:12, labels = month.abb)
+lines(1:12, seasonal_curves[[2]]$Seasonal_component,
+      col = "red", lwd = 2)
+lines(1:12, seasonal_curves[[3]]$Seasonal_component,
+      col = "darkgreen", lwd = 2)
+legend("topright", legend = periods$Period,
+       col = c("blue", "red", "darkgreen"),
+       lwd = 2, bty = "n")
+
+dev.off()
+
+png(
+  file.path(out_dir, "06_annual_amplitude_comparison.png"),
+  width = 1200, height = 650, res = 150
+)
+
+barplot(
+  seasonal_comparison$Amplitude,
+  names.arg = seasonal_comparison$Period,
+  col = "steelblue",
+  xlab = "Historical period",
+  ylab = "Annual-cycle amplitude (million km^2)",
+  main = "Comparison of Annual Seasonal Amplitude"
+)
+
+dev.off()
+
+cat("\nSeasonal evolution analysis completed.\n")
+
 trend_per_decade <- unname(coef(trend_fit)[2]) * 120
 
 monthly$CalendarMonth <- as.integer(format(monthly$MonthStart, "%m"))
@@ -220,3 +438,4 @@ summary_lines <- c(
 )
 cat(paste(summary_lines, collapse = "\n"), "\n")
 
+                     
